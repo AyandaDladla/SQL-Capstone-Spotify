@@ -1,0 +1,256 @@
+1. 
+Skipped songs analysis 
+○ Find tracks that were skipped (skipped = 'TRUE') immediately after being 
+played for less than 10 seconds, and count how many times this happened 
+for each track. 
+
+- SELECT *
+  FROM spotify_history
+  WHERE skipped = 'TRUE' AND ms_played < 10000;
+
+○ If a song has a lot of skips but a high total plays, what does that mean? 
+
+- It was probably added to a playlist that people listened to but then it got skipped a lot, when people listen to an album, they probably skipped the song or the device was shuffle and they skipped the song.
+
+2. Understanding user selections 
+○ Identify tracks that users manually selected the most (vs autoplay). 
+
+- SELECT *
+  FROM spotify_history
+  WHERE reason_start = 'clickrow'
+
+○ Find songs that auto-played but had the highest skip rates—what’s going 
+wrong?
+- SELECT *
+  FROM spotify_history
+  WHERE reason_start = 'autoplay' AND skipped = 'FALSE'
+
+-"Say It, Just Say It" - The Mowgli's
+
+3. Balance a playlist 
+○ Find artists that appear more than twice in your music data (overplay 
+problem). 
+
+- SELECT artist_name, COUNT(*) AS plays
+  FROM spotify_history
+  GROUP BY artist_name
+  HAVING COUNT(*) > 2;
+
+Arctic Monkeys
+B.B. King
+Coldplay
+Duke Ellington
+Edward Sharpe & The Magnetic Zeros
+Emeli SandÃ©
+Florence + The Machine
+Gotye
+Imagine Dragons
+Jimi Hendrix
+John Mayer
+Justin Timberlake
+Lana Del Rey
+Maroon 5
+MGMT
+Passion Pit
+Radiohead
+Stevie Ray Vaughan
+The Killers
+The Kooks
+The Rolling Stones
+The Script
+The Strokes
+The xx
+U2
+
+○ What are the longest-played tracks that were played with shuffle 
+disabled?
+- SELECT*
+  FROM Spotify history  
+  Where shuffle = 'FALSE'
+  ORDER BY ms_played DESC
+
+- The top 3 are "Mirrors" -Justin Timberlake, "Little Wing" - Stevie Vaughan and "Hurricane" - Thirsty Seconds To Mars
+
+4. Rage skip detector 
+○ Find sessions where a user skipped 5+ songs in under a minute (bad 
+session). 
+
+WITH ordered AS (
+  SELECT *, ROW_NUMBER() OVER (ORDER BY ts) AS rn
+  FROM spotify_history
+)
+SELECT o1.ts AS session_start,
+       o5.ts AS session_end,
+       TIMESTAMPDIFF(SECOND, o1.ts, o5.ts) AS duration_sec
+FROM ordered o1
+JOIN ordered o2 ON o2.rn = o1.rn + 1 AND o2.skipped = 'TRUE'
+JOIN ordered o3 ON o3.rn = o1.rn + 2 AND o3.skipped = 'TRUE'  
+JOIN ordered o4 ON o4.rn = o1.rn + 3 AND o4.skipped = 'TRUE'
+JOIN ordered o5 ON o5.rn = o1.rn + 4 AND o5.skipped = 'TRUE'
+WHERE o1.skipped = 'TRUE'
+  AND TIMESTAMPDIFF(SECOND, o1.ts, o5.ts) <= 60;
+
+○ Is there a pattern? Are these specific artists, albums, or platforms?
+
+- WITH ordered AS (
+  SELECT *, ROW_NUMBER() OVER (ORDER BY ts) AS rn
+  FROM spotify_history
+),
+rage_sessions AS (
+  SELECT o1.rn AS start_rn
+  FROM ordered o1
+  JOIN ordered o2 ON o2.rn = o1.rn + 1 AND o2.skipped = 'TRUE'
+  JOIN ordered o3 ON o3.rn = o1.rn + 2 AND o3.skipped = 'TRUE'  
+  JOIN ordered o4 ON o4.rn = o1.rn + 3 AND o4.skipped = 'TRUE'
+  JOIN ordered o5 ON o5.rn = o1.rn + 4 AND o5.skipped = 'TRUE'
+  WHERE o1.skipped = 'TRUE'
+    AND TIMESTAMPDIFF(SECOND, o1.ts, o5.ts) <= 60
+)
+SELECT o.platform, COUNT(*) as rage_sessions
+FROM rage_sessions rs
+JOIN ordered o ON o.rn = rs.start_rn
+GROUP BY o.platform;
+
+- SELECT o.artist_name, COUNT(*) as times_skipped_in_rage
+  FROM rage_sessions rs
+  JOIN ordered o ON o.rn BETWEEN rs.start_rn AND rs.start_rn + 4
+  GROUP BY o.artist_name
+  ORDER BY times_skipped_in_rage DESC
+  LIMIT 5;
+
+- Rage skip sessions are concentrated on specific platforms and tend to involve certain artists or albums that trigger user frustration, often during shuffle mode.
+
+5. Artists with a single standout hit 
+○ Identify artists where 90%+ of plays come from only ONE track. 
+
+WITH artist_track_plays AS (
+    SELECT artist_name, track_name, COUNT(*) AS track_plays
+    FROM spotify_history
+    GROUP BY artist_name, track_name
+),
+artist_total_plays AS (
+    SELECT artist_name, SUM(track_plays) AS total_plays
+    FROM artist_track_plays
+    GROUP BY artist_name
+),
+top_track_per_artist AS (
+    SELECT artist_track_plays.artist_name,
+           artist_track_plays.track_name,
+           artist_track_plays.track_plays,
+           artist_total_plays.total_plays,
+           ROUND(artist_track_plays.track_plays * 100.0 / artist_total_plays.total_plays, 2) AS percent_of_total
+    FROM artist_track_plays
+    JOIN artist_total_plays
+      ON artist_track_plays.artist_name = artist_total_plays.artist_name
+)
+SELECT artist_name, track_name, track_plays, total_plays, percent_of_total
+FROM top_track_per_artist
+WHERE percent_of_total >= 90;
+
++ ---------------- + --------------- + ---------------- + ---------------- + --------------------- +
+| artist_name      | track_name      | track_plays      | total_plays      | percent_of_total      |
++ ---------------- + --------------- + ---------------- + ---------------- + --------------------- +
+| Aerosmith        | Dream On        | 2                | 2                | 100.00                |
+| Alex Clare       | Up All Night    | 1                | 1                | 100.00                |
+| Atlas Genius     | Symptoms - EP Version | 1                | 1                | 100.00                |
+| AWOLNATION       | All I Need      | 1                | 1                | 100.00                |
+| Bachman-Turner Overdrive | You Ain't Seen Nothing Yet | 1                | 1                | 100.00                |
+| Black Sabbath    | Paranoid - Live at the NEC, Birmingham, UK - December 1997 | 1                | 1                | 100.00                |
+| Bloc Party       | She's Hearing Voices | 1                | 1                | 100.00                |
+| Blondfire        | Pretty Young Thing | 1                | 1                | 100.00                |
+| Bon Jovi         | Livin' On A Prayer | 1                | 1                | 100.00                |
+| Boston           | Peace of Mind   | 1                | 1                | 100.00                |
+| Brad Mehldau     | Prelude to a Kiss | 1                | 1                | 100.00                |
+| Calvin Harris    | Drinking from the Bottle (feat. Tinie Tempah) | 1                | 1                | 100.00                |
+| Cannonball Adderley | Love For Sale   | 1                | 1                | 100.00                |
+| Champion Jack Dupree | Rolling and Tumbling | 1                | 1                | 100.00                |
+| Counting Crows   | Mr. Jones       | 1                | 1                | 100.00                |
+| Cream            | Sunshine Of Your Love | 1                | 1                | 100.00                |
+| Discovery        | Swing Tree      | 1                | 1                | 100.00                |
+| Duke Ellington   | My Little Brown Book | 3                | 3                | 100.00                |
+| Empire Of The Sun | Half Mast       | 1                | 1                | 100.00                |
+| Eric Dolphy      | Hat And Beard   | 1                | 1                | 100.00                |
+| Frank Sinatra    | The Best Is Yet To Come - 2008 Remastered | 1                | 1                | 100.00                |
+| Free             | All Right Now   | 1                | 1                | 100.00                |
+| Funeral Suits    | Florida         | 1                | 1                | 100.00                |
+| Gary Allan       | Every Storm (Runs Out Of Rain) | 1                | 1                | 100.00                |
+| George Harrison  | Everybody's Trying to Be My Baby | 1                | 1                | 100.00                |
+| Gerardo Ortiz    | Mujer de Piedra | 1                | 1                | 100.00                |
+| GermÃ¡n Montero  | No Pasa Nada    | 1                | 1                | 100.00                |
+| Gorillaz         | DARE            | 1                | 1                | 100.00                |
+| Hozier           | Work Song       | 1                | 1                | 100.00                |
+| Iggy Pop         | Real Wild Child (Wild One) | 1                | 1                | 100.00                |
+| Jacky Terrasson  | Sous Le Ciel De Paris | 1                | 1                | 100.00                |
+| James Arthur     | Impossible      | 2                | 2                | 100.00                |
+| James Blunt      | Postcards       | 1                | 1                | 100.00                |
+| James Gang       | Midnight Man    | 1                | 1                | 100.00                |
+| James Morrison   | Wonderful World | 1                | 1                | 100.00                |
+| Joe Lovano       | Emperor Jones   | 2                | 2                | 100.00                |
+| John Lennon      | Imagine - Remastered 2010 | 1                | 1                | 100.00                |
+| Johnny Hodges & His Orchestra | I Didn't Know About You | 1                | 1                | 100.00                |
+| JR JR            | Skeletons       | 1                | 1                | 100.00                |
+| Justice          | Phantom         | 1                | 1                | 100.00                |
+| Justin Timberlake | Mirrors         | 5                | 5                | 100.00                |
+| Karmon           | Feel It         | 1                | 1                | 100.00                |
+| Keane            | Everybody's Changing | 1                | 1                | 100.00                |
+| King Charles     | The Brightest Lights | 1                | 1                | 100.00                |
+| Lifehouse        | Gotta Be Tonight | 1                | 1                | 100.00                |
+| Lily Allen       | Smile           | 2                | 2                | 100.00                |
+| Linkin Park      | Numb            | 1                | 1                | 100.00                |
+| Luther Allison   | Living In The House Of Blues | 1                | 1                | 100.00                |
+| Mumford & Sons   | Believe         | 1                | 1                | 100.00                |
+| Mystery Jets     | Half in Love with Elizabeth | 1                | 1                | 100.00                |
+| New Radicals     | You Get What You Give | 1                | 1                | 100.00                |
+| Nicholas Payton  | The Last Goodbye | 1                | 1                | 100.00                |
+| Nine Inch Nails  | 13 Ghosts II    | 1                | 1                | 100.00                |
+| Nirvana          | Heart-Shaped Box | 1                | 1                | 100.00                |
+| No Doubt         | Just A Girl     | 1                | 1                | 100.00                |
+| Of Monsters and Men | Slow And Steady | 1                | 1                | 100.00                |
+| OK Go            | Here It Goes Again | 1                | 1                | 100.00                |
+| Otis Redding     | (Sittin' On) the Dock of the Bay | 1                | 1                | 100.00                |
+| Parachute Youth  | Awake Now       | 1                | 1                | 100.00                |
+| Phantom Planet   | California - Tchad Blake Mix | 1                | 1                | 100.00                |
+| Pink Floyd       | Money - 2011 Remastered Version | 1                | 1                | 100.00                |
+| Queen            | Bohemian Rhapsody | 2                | 2                | 100.00                |
+| Ra Ra Riot       | Can You Tell    | 1                | 1                | 100.00                |
+| RÃ¶yksopp        | Happy Up Here   | 1                | 1                | 100.00                |
+| Red Hot Chili Peppers | Higher Ground - Remastered 2003 | 1                | 1                | 100.00                |
+| Ringo Starr      | With A Little Help From My Friends | 1                | 1                | 100.00                |
+| Snow Patrol      | Shut Your Eyes  | 1                | 1                | 100.00                |
+| Sonny Rollins    | God Bless the Child | 1                | 1                | 100.00                |
+| Stan Getz        | A Nightingale Sang In Berkeley Square | 1                | 1                | 100.00                |
+| Sun Kil Moon     | Alesund         | 1                | 1                | 100.00                |
+| Survivor         | Eye of the Tiger | 1                | 1                | 100.00                |
+| Ted Nugent       | Wang Dang Sweet Poontang | 1                | 1                | 100.00                |
+| The Band         | The Weight - Remastered | 1                | 1                | 100.00                |
+| The Beatles Recovered Band | I Want to Hold Your Hand | 1                | 1                | 100.00                |
+| The Black Crowes | Hard To Handle  | 1                | 1                | 100.00                |
+| The Civil Wars   | Barton Hollow   | 1                | 1                | 100.00                |
+| The Coral        | Dreaming of You | 2                | 2                | 100.00                |
+| The Fratellis    | Henrietta       | 1                | 1                | 100.00                |
+| The Lumineers    | Submarines      | 1                | 1                | 100.00                |
+| The Mowgli's     | Say It, Just Say It | 1                | 1                | 100.00                |
+| The Postal Service | Such Great Heights | 1                | 1                | 100.00                |
+| The Shins        | Sleeping Lessons | 1                | 1                | 100.00                |
+| The Smashing Pumpkins | Tonight, Tonight | 1                | 1                | 100.00                |
+| The Temper Trap  | Need Your Love  | 1                | 1                | 100.00                |
+| The Temptations  | Get Ready       | 1                | 1                | 100.00                |
+| The Verve        | Bitter Sweet Symphony | 1                | 1                | 100.00                |
+| The Yardbirds    | Heartfull Of Soul | 1                | 1                | 100.00                |
+| Thirty Seconds To Mars | Hurricane       | 1                | 1                | 100.00                |
+| Tiny Little Houses | Easy            | 1                | 1                | 100.00                |
+| Tom Petty        | Free Fallin'    | 1                | 1                | 100.00                |
+| Tommy James & The Shondells | Crimson & Clover | 1                | 1                | 100.00                |
+| Tracy Chapman    | For My Lover    | 1                | 1                | 100.00                |
+| TV On The Radio  | Keep Your Heart | 1                | 1                | 100.00                |
+| Two Door Cinema Club | Sun - Gildas KitsunÐ¹ Club Night Short Remix | 1                | 1                | 100.00                |
+| Vampire Weekend  | Oxford Comma    | 1                | 1                | 100.00                |
+| WALK THE MOON    | Tightrope       | 1                | 1                | 100.00                |
+| Young Wonder     | Flesh           | 1                | 1                | 100.00                |
++ ---------------- + --------------- + ---------------- + ---------------- + --------------------- +
+
+//HI, I WANTED TO USE ALIASES TO MAKE IT SIMPLER, BUT I WAS GETTING CONFUSED. THIS TOOK ME TOO LONG TO DO AND I DON'T THINK I CAN DO IT AGAIN, I'M NOT SURE IF ITS CORRECT OR NOT.//
+
+○ Can you spot trends? Do people only listen to their biggest hit?
+
+People are only listening to that one song by the artist and not the rest of them.
